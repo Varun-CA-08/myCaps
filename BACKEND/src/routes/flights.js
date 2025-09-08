@@ -32,38 +32,55 @@ router.post(
       .toLowerCase()
       .isIn(['scheduled', 'boarding', 'departed', 'arrived', 'delayed', 'cancelled'])
   ],
-  async (req, res) => {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  async (req, res, next) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
-    const payload = { ...req.body, createdBy: req.user.sub };
-    const f = await Flight.create(payload);
+      const payload = { ...req.body, createdBy: req.user.sub };
 
-    await producer.send({
-      topic: 'flight-events',
-      messages: [{
-        key: f.flightNo,
-        value: JSON.stringify({
-          type: 'flight',
-          subtype: 'created',
-          flightId: f._id,
-          flightNo: f.flightNo,
-          payload
-        })
-      }]
-    });
+      // Duplicate flight check
+      const existingFlight = await Flight.findOne({
+        flightNo: payload.flightNo,
+        airlineCode: payload.airlineCode,
+        scheduledDep: payload.scheduledDep
+      });
 
-    await redis.set(`flight:${f._id}:status`, JSON.stringify({
-      flightNo: f.flightNo,
-      gate: f.gate,
-      status: f.status,
-      scheduledDep: f.scheduledDep,
-      scheduledArr: f.scheduledArr
-    }), { EX: 3600 });
+      if (existingFlight) {
+        return res.status(409).json({ message: 'Flight already exists' });
+      }
 
-    res.status(201).json({ message: 'Flight created', flightId: f._id });
+      const f = await Flight.create(payload);
+
+      await producer.send({
+        topic: 'flight-events',
+        messages: [{
+          key: f.flightNo,
+          value: JSON.stringify({
+            type: 'flight',
+            subtype: 'created',
+            flightId: f._id,
+            flightNo: f.flightNo,
+            payload
+          })
+        }]
+      });
+
+      await redis.set(`flight:${f._id}:status`, JSON.stringify({
+        flightNo: f.flightNo,
+        gate: f.gate,
+        status: f.status,
+        scheduledDep: f.scheduledDep,
+        scheduledArr: f.scheduledArr
+      }), { EX: 3600 });
+
+      res.status(201).json({ message: 'Flight created', flightId: f._id });
+    } catch (err) {
+      next(err);
+    }
   }
 );
+
 
 /**
  * GET all flights
@@ -72,9 +89,15 @@ router.get(
   '/',
   authRequired(['admin', 'airline', 'baggage']),
   async (req, res) => {
+    try{
     const flights = await Flight.find().sort({ createdAt: -1 }).lean();
     res.json(flights);
+  }catch(err){
+    console.log('Error',err);
+    
   }
+}
+
 );
 
 /**

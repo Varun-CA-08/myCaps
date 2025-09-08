@@ -32,6 +32,7 @@ createRoot(document.getElementById('root')).render(
             <Route path="flight" element={<FlightSearch />} />
             <Route path="baggage" element={<BaggageContent />} />
             <Route path="operation" element={<OperationContent />} />
+
           </Route>
         </Route>
 
